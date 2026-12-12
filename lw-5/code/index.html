@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <title>Лабораторна робота №5 — Донат на ЗСУ (Stripe Test)</title>
+  <style>
+    :root { --bg:#0b0d10; --panel:#151922; --line:#303744; --text:#f4f7fb; --muted:#98a2b3; --accent:#ffd84d; --green:#5be49b; --red:#ff6b6b; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; background:var(--bg); color:var(--text); font-family:Arial,Helvetica,sans-serif; }
+    .shell { width:min(980px,calc(100% - 32px)); margin:32px auto; display:grid; grid-template-columns:380px 1fr; gap:12px; }
+    .panel { background:var(--panel); border:1px solid var(--line); border-radius:4px; }
+    .main { padding:22px; }
+    .top { display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); padding:14px 18px; }
+    h1 { margin:0; font-size:18px; letter-spacing:.2px; }
+    .status-dot { width:8px; height:8px; background:var(--green); box-shadow:0 0 12px var(--green); }
+    .field { display:grid; gap:7px; margin-top:13px; }
+    label { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.8px; }
+    input, select { width:100%; height:44px; border:1px solid var(--line); border-radius:2px; background:#0e1117; color:var(--text); padding:0 12px; outline:none; }
+    input:focus, select:focus { border-color:var(--accent); }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    button { height:44px; border:0; border-radius:2px; background:var(--accent); color:#111; font-weight:800; cursor:pointer; text-transform:uppercase; letter-spacing:.5px; }
+    button:hover { filter:brightness(.92); }
+    button:active { transform:translateY(1px); }
+    .pay { width:100%; margin-top:16px; }
+    .ghost { background:transparent; color:var(--text); border:1px solid var(--line); }
+    .message { min-height:42px; display:none; align-items:center; margin-top:10px; border-left:3px solid var(--accent); background:#0e1117; padding:10px 12px; color:var(--muted); font-size:13px; }
+    .message.error { border-left-color:var(--red); color:#ffc2c2; }
+    .log { padding:18px; min-height:420px; }
+    .log-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
+    h2 { margin:0; font-size:14px; text-transform:uppercase; letter-spacing:.8px; }
+    .reload { height:34px; width:34px; padding:0; }
+    .rows { display:grid; gap:8px; }
+    .row { display:grid; grid-template-columns:74px 1fr auto; gap:10px; align-items:center; border:1px solid var(--line); background:#10141b; padding:10px; }
+    .amount { font-size:16px; font-weight:800; }
+    .meta { color:var(--muted); font-size:12px; line-height:1.5; }
+    .badge { display:inline-block; border:1px solid var(--line); padding:5px 7px; font-size:11px; text-transform:uppercase; }
+    .badge.approved { border-color:#3f9f73; color:var(--green); }
+    .badge.declined { border-color:#a84c4c; color:var(--red); }
+    .badge.created { color:var(--accent); }
+    .check { height:32px; margin-top:7px; padding:0 8px; font-size:11px; }
+    .empty { border:1px dashed var(--line); color:var(--muted); text-align:center; padding:34px 10px; font-size:13px; }
+    @media (max-width:760px) { .shell { grid-template-columns:1fr; margin:16px auto; } }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <section class="panel main">
+      <div class="top">
+        <h1>ДОНАТ / ZSU</h1>
+        <span class="status-dot"></span>
+      </div>
+
+      <div class="field">
+        <label for="donorName">Імʼя</label>
+        <input id="donorName" value="Потурайко Назар (ПЗПІ-23-8)" />
+      </div>
+
+      <div class="field">
+        <label for="fundGoal">Ціль</label>
+        <select id="fundGoal">
+          <option value="FPV-дрони для 3-ї ОШБр">FPV-дрони</option>
+          <option value="Засоби РЕБ та зв'язок">РЕБ та зв'язок</option>
+          <option value="Тактична медицина">Медицина</option>
+        </select>
+      </div>
+
+      <div class="grid">
+        <div class="field">
+          <label for="amount">Сума</label>
+          <input id="amount" type="number" value="500" min="1" />
+        </div>
+        <div class="field">
+          <label for="currency">Валюта</label>
+          <select id="currency">
+            <option value="UAH">UAH</option>
+            <option value="EUR">EUR</option>
+            <option value="USD">USD</option>
+          </select>
+        </div>
+      </div>
+
+      <button class="pay" onclick="createAndPay()">Оплатити</button>
+      <div id="statusMessage" class="message"></div>
+    </section>
+
+    <section class="panel log">
+      <div class="log-head">
+        <h2>Платежі</h2>
+        <button class="ghost reload" onclick="loadDonations()" title="Оновити">↻</button>
+      </div>
+      <div id="donationsTable" class="rows">
+        <div class="empty">Завантаження</div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    function showMessage(text, isError = false) {
+      const box = document.getElementById("statusMessage");
+      box.style.display = "flex";
+      box.classList.toggle("error", isError);
+      box.textContent = text;
+    }
+
+    async function createAndPay() {
+      const payload = {
+        donorName: document.getElementById("donorName").value.trim(),
+        fundGoal: document.getElementById("fundGoal").value,
+        amount: Number(document.getElementById("amount").value),
+        currency: document.getElementById("currency").value
+      };
+
+      if (!payload.amount || payload.amount <= 0) {
+        showMessage("Введіть коректну суму донату.", true);
+        return;
+      }
+
+      showMessage("Створюємо платіж через сервер…");
+      try {
+        const response = await fetch("/api/create-donation", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Не вдалося створити платіж");
+
+        await loadDonations();
+        window.location.href = data.checkoutUrl;
+      } catch (error) {
+        showMessage(error.message, true);
+      }
+    }
+
+    async function checkStatus(orderId, sessionId) {
+      showMessage("Перевіряємо статус платежу Stripe…");
+      try {
+        const response = await fetch("/api/check-status", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ order_id: orderId, session_id: sessionId })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Помилка перевірки статусу");
+
+        showMessage("Статус Stripe оновлено: " + (data.item?.status || data.session?.payment_status));
+        await loadDonations();
+      } catch (error) {
+        showMessage(error.message, true);
+      }
+    }
+
+    async function loadDonations() {
+      try {
+        const response = await fetch("/api/donations");
+        if (!response.ok) throw new Error("Не вдалося отримати журнал платежів");
+        const donations = await response.json();
+        const table = document.getElementById("donationsTable");
+
+        if (!donations.length) {
+          table.innerHTML = '<div class="empty">Платежів немає</div>';
+          return;
+        }
+
+        table.innerHTML = donations.map((item) => {
+          const status = item.status || "created";
+          const badgeClass = status === "approved" ? "approved" : status === "declined" ? "declined" : "created";
+          return `
+            <div class="row">
+              <div class="amount">${item.amount}<br><small>${item.currency}</small></div>
+              <div class="meta">${item.donorName}<br>${item.fundGoal}</div>
+              <div>
+                <span class="badge ${badgeClass}">${status}</span>
+                <br><button class="ghost check" onclick="checkStatus('${item.order_id}', '${item.session_id}')">Статус</button>
+              </div>
+            </div>`;
+        }).join("");
+      } catch (error) {
+        showMessage(error.message, true);
+      }
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const returnedSessionId = params.get("session_id");
+    const returnedOrderId = params.get("order_id");
+    if (returnedSessionId || returnedOrderId) {
+      if (params.get("cancelled") === "1") {
+        showMessage("Оплату скасовано. Ви можете створити платіж повторно.", true);
+      }
+      checkStatus(returnedOrderId, returnedSessionId);
+    } else {
+      loadDonations();
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <title>Лабораторна робота №2 — RSA-OAEP</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #f3f5f9; margin: 0; padding: 32px; color: #1e293b; }
+    .container { max-width: 780px; margin: 0 auto; background: #fff; padding: 28px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.06); }
+    h1 { font-size: 20px; margin-top: 0; }
+    label { display: block; font-size: 13px; font-weight: 600; margin: 14px 0 6px; color: #475569; }
+    input, textarea { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; }
+    textarea { font-family: monospace; font-size: 12px; resize: vertical; }
+    .row { display: flex; gap: 10px; margin-top: 14px; }
+    button { background: #2563eb; color: #fff; border: none; padding: 10px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; }
+    button.secondary { background: #475569; }
+    button:hover { opacity: 0.92; }
+    .box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-top: 14px; font-size: 13px; }
+    pre { margin: 6px 0 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Захищений обмін даними за алгоритмом RSA-OAEP (Web Crypto API + Node.js)</h1>
+
+    <label>1. Відкритий ключ сервера (SPKI PEM)</label>
+    <textarea id="pubKeyBox" rows="5" readonly placeholder="Натисніть «Отримати відкритий ключ сервера»..."></textarea>
+    <div class="row">
+      <button class="secondary" onclick="fetchPublicKey()">Отримати відкритий ключ сервера</button>
+    </div>
+
+    <label>2. Відправник (ПІБ та група)</label>
+    <input id="senderInput" value="Потурайко Назар ПЗПІ-23-8" />
+
+    <label>3. Конфіденційне повідомлення (до 190 байт UTF-8 для RSA-2048 OAEP)</label>
+    <input id="messageInput" value="Таємне повідомлення для перевірки асиметричного шифрування RSA" />
+
+    <div class="row">
+      <button onclick="encryptAndSend()">Зашифрувати (RSA-OAEP) та відправити на сервер</button>
+    </div>
+
+    <div id="cipherBlock" class="box" style="display:none;">
+      <strong>Сформований шифротекст на клієнті (Base64):</strong>
+      <pre id="cipherPreview"></pre>
+    </div>
+
+    <div id="serverResponse" class="box" style="display:none;">
+      <strong>Відповідь сервера після розшифрування закритим ключем:</strong>
+      <pre id="responsePreview"></pre>
+    </div>
+  </div>
+
+  <script>
+    let importedCryptoKey = null;
+
+    function pemToArrayBuffer(pem) {
+      const b64 = pem
+        .replace(/-----BEGIN PUBLIC KEY-----/, "")
+        .replace(/-----END PUBLIC KEY-----/, "")
+        .replace(/\s+/g, "");
+      const binary = atob(b64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes.buffer;
+    }
+
+    function arrayBufferToBase64(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let binary = "";
+      for (const b of bytes) binary += String.fromCharCode(b);
+      return btoa(binary);
+    }
+
+    async function fetchPublicKey() {
+      const res = await fetch("/api/public-key");
+      const { publicKey } = await res.json();
+      document.getElementById("pubKeyBox").value = publicKey;
+
+      importedCryptoKey = await window.crypto.subtle.importKey(
+        "spki",
+        pemToArrayBuffer(publicKey),
+        { name: "RSA-OAEP", hash: "SHA-256" },
+        false,
+        ["encrypt"]
+      );
+    }
+
+    async function encryptText(text) {
+      const encoded = new TextEncoder().encode(text);
+      const encryptedBuf = await window.crypto.subtle.encrypt(
+        { name: "RSA-OAEP" },
+        importedCryptoKey,
+        encoded
+      );
+      return arrayBufferToBase64(encryptedBuf);
+    }
+
+    async function encryptAndSend() {
+      if (!importedCryptoKey) await fetchPublicKey();
+
+      const sender = document.getElementById("senderInput").value;
+      const message = document.getElementById("messageInput").value;
+
+      const encryptedSender = await encryptText(sender);
+      const encryptedMessage = await encryptText(message);
+
+      document.getElementById("cipherBlock").style.display = "block";
+      document.getElementById("cipherPreview").textContent =
+        `encryptedSender:\n${encryptedSender}\n\nencryptedMessage:\n${encryptedMessage}`;
+
+      const res = await fetch("/api/secure-send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ encryptedSender, encryptedMessage }),
+      });
+      const data = await res.json();
+
+      document.getElementById("serverResponse").style.display = "block";
+      document.getElementById("responsePreview").textContent = JSON.stringify(data, null, 2);
+    }
+  </script>
+</body>
+</html>
