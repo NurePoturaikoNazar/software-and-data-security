@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Лабораторна робота №3 — Хеш-функції</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+    body { background: #f3f5f9; margin: 0; padding: 24px; color: #1e293b; }
+    main { max-width: 900px; margin: 0 auto; }
+    h1 { font-size: 22px; margin: 0 0 16px; }
+    h2 { font-size: 16px; margin: 0 0 12px; }
+    section { background: #fff; padding: 18px 20px; border-radius: 12px; margin-bottom: 14px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06); }
+    .files { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+    select { padding: 9px; border: 1px solid #94a3b8; border-radius: 8px; font-size: 14px; background: #fff; }
+    input[type="file"] { position: absolute; opacity: 0; pointer-events: none; }
+    .pick { border: 1px dashed #64748b; border-radius: 8px; padding: 12px; text-align: center; cursor: pointer; }
+    input:focus-visible + .pick { outline: 2px solid #1d4ed8; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .row label { margin: 0; }
+    button { background: #1d4ed8; color: #fff; border: 0; padding: 10px 16px; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
+    button:disabled { background: #94a3b8; cursor: default; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e2e8f0; }
+    td.bits { font-family: Consolas, monospace; font-size: 16px; }
+    p { margin: 12px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+    .good { color: #15803d; font-weight: 600; }
+    .bad { color: #b91c1c; font-weight: 600; }
+    code { font-family: Consolas, monospace; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Контроль цілісності файлів за допомогою хеш-функції</h1>
+    <section>
+      <h2>1. Файли та дайджести</h2>
+      <div class="files">
+        <div><input type="file" id="original" /><label class="pick" for="original">Оригінальний файл: вибрати</label></div>
+        <div><input type="file" id="modified" /><label class="pick" for="modified">Файл для перевірки: вибрати</label></div>
+      </div>
+      <table>
+        <thead><tr><th>Файл</th><th>2 біти</th><th>4 біти</th><th>8 біт</th></tr></thead>
+        <tbody id="digests"></tbody>
+      </table>
+      <p id="comparison" role="status"></p>
+    </section>
+    <section>
+      <h2>2. Автоматичний пошук колізії</h2>
+      <div class="row">
+        <label for="size">Довжина дайджесту</label>
+        <select id="size"><option value="8">8 біт</option><option value="4">4 біти</option><option value="2">2 біти</option></select>
+        <button id="collide" disabled>Підібрати колізію</button>
+      </div>
+      <p id="collision" role="status"></p>
+    </section>
+    <section>
+      <h2>3. Цифровий підпис дайджесту (RSA-2048)</h2>
+      <div class="row">
+        <button id="sign" disabled>Підписати оригінал</button>
+        <button id="verify" disabled>Перевірити підпис для другого файлу</button>
+      </div>
+      <p id="signature"></p>
+      <p id="verification" role="status"></p>
+    </section>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const files = { original: null, modified: null };
+    const titles = { original: "Оригінальний", modified: "Для перевірки" };
+    let signature = null;
+
+    async function request(url, data) {
+      const response = await fetch(url, { method: "POST", body: JSON.stringify(data) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      return result;
+    }
+
+    function show(id, text, kind = "") {
+      $(id).textContent = text;
+      $(id).className = kind;
+    }
+
+    function readBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(",")[1] || "");
+        reader.onerror = () => reject(new Error("Не вдалося прочитати файл"));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function resetSignature() {
+      signature = null;
+      show("signature", "");
+      show("verification", "");
+    }
+
+    function render() {
+      const loaded = Object.keys(files).filter((key) => files[key]);
+      $("digests").replaceChildren(...loaded.map((key) => {
+        const row = document.createElement("tr");
+        row.insertCell().textContent = `${titles[key]}: ${files[key].name}`;
+        for (const size of [2, 4, 8]) {
+          const cell = row.insertCell();
+          cell.textContent = files[key].digests[size];
+          cell.className = "bits";
+        }
+        return row;
+      }));
+      const both = loaded.length === 2;
+      if (both) {
+        const equal = files.original.digests[8] === files.modified.digests[8];
+        const same = files.original.data === files.modified.data;
+        if (!equal) show("comparison", "Дайджести різні: цілісність порушено", "bad");
+        else if (same) show("comparison", "Дайджести збігаються, файли однакові", "good");
+        else show("comparison", "Колізія: вміст файлів різний, але 8-бітові дайджести збігаються", "bad");
+      } else {
+        show("comparison", "");
+      }
+      $("collide").disabled = !both;
+      $("sign").disabled = !files.original;
+      $("verify").disabled = !signature || !files.modified;
+    }
+
+    async function guard(target, action) {
+      try {
+        await action();
+      } catch (error) {
+        show(target, "Помилка: " + error.message, "bad");
+      }
+    }
+
+    for (const key of Object.keys(files)) {
+      $(key).onchange = () => guard("comparison", async () => {
+        const file = $(key).files[0];
+        files[key] = null;
+        if (key === "original") resetSignature();
+        show("collision", "");
+        show("verification", "");
+        render();
+        if (!file) return;
+        const data = await readBase64(file);
+        files[key] = { name: file.name, data, digests: await request("/api/digest", { file: data }) };
+        render();
+      });
+    }
+
+    $("size").onchange = () => {
+      resetSignature();
+      render();
+    };
+
+    $("collide").onclick = () => guard("collision", async () => {
+      const { original, modified } = files;
+      const result = await request("/api/collision", {
+        original: original.data, modified: modified.data, name: modified.name, size: Number($("size").value),
+      });
+      show("collision", `Колізію знайдено за ${result.attempts} спроб, дайджест ${result.digest}. `, "good");
+      const link = document.createElement("a");
+      link.href = "data:application/octet-stream;base64," + result.file;
+      link.download = "collision-" + modified.name;
+      link.textContent = "Завантажити файл";
+      $("collision").append(link);
+    });
+
+    $("sign").onclick = () => guard("signature", async () => {
+      const result = await request("/api/sign", { file: files.original.data, size: Number($("size").value) });
+      signature = result.signature;
+      show("signature", `Дайджест ${result.digest}, підпис (Base64): `);
+      const code = document.createElement("code");
+      code.textContent = signature;
+      $("signature").append(code);
+      show("verification", "");
+      render();
+    });
+
+    $("verify").onclick = () => guard("verification", async () => {
+      const result = await request("/api/verify", {
+        file: files.modified.data, size: Number($("size").value), signature,
+      });
+      if (result.valid) show("verification", `Підпис дійсний для дайджесту ${result.digest}`, "good");
+      else show("verification", `Підпис недійсний для дайджесту ${result.digest}`, "bad");
+    });
+  </script>
+</body>
+</html>
