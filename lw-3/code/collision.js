@@ -31,7 +31,7 @@ function insertPngText(bytes, nonce) {
 }
 
 function insertJpegComment(bytes, nonce) {
-  if (bytes.readUInt16BE(0) !== 0xffd8) throw new Error("Файл не є коректним зображенням JPEG");
+  if (bytes.indexOf(Buffer.from([0xff, 0xd8])) !== 0) throw new Error("Файл не є коректним зображенням JPEG");
   const comment = Buffer.from(String(nonce));
   const header = Buffer.from([0xff, 0xfe, 0, comment.length + 2]);
   return Buffer.concat([bytes.subarray(0, 2), header, comment, bytes.subarray(2)]);
